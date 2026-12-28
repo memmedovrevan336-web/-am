@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Şam</title>
+<style>
+  body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+       background:#0b0810;color:#eee;font-family:system-ui,sans-serif;overflow:hidden;text-align:center}
+  #glow{position:fixed;inset:0;pointer-events:none;
+        background:radial-gradient(circle at 50% 35%,rgba(255,160,50,.35),transparent 60%)}
+  .scene{position:relative;width:200px;height:340px}
+  .body{position:absolute;bottom:0;left:60px;width:80px;height:200px;border-radius:12px 12px 6px 6px;
+        background:linear-gradient(90deg,#c9b99a,#fff4dc 45%,#b7a585)}
+  .wick{position:absolute;bottom:196px;left:98px;width:4px;height:22px;background:#222;border-radius:2px}
+  .flame-wrap{position:absolute;bottom:212px;left:75px;width:50px;height:90px;transform-origin:50% 100%}
+  .flame{position:absolute;bottom:0;left:5px;width:40px;height:80px;
+         border-radius:50% 50% 50% 50%/65% 65% 35% 35%;
+         background:radial-gradient(ellipse at 50% 80%,#fff 10%,#ffe066 35%,#ff8c1a 65%,rgba(255,60,0,0) 90%);
+         box-shadow:0 0 40px 10px rgba(255,140,30,.35);animation:flicker .15s infinite alternate;transform-origin:50% 100%}
+  @keyframes flicker{from{transform:scale(1,1) rotate(-2deg)}to{transform:scale(.95,1.06) rotate(2deg)}}
+  .smoke{position:absolute;bottom:218px;left:94px;width:12px;height:12px;border-radius:50%;
+         background:#aaa;filter:blur(5px);opacity:0;animation:rise 2.5s ease-out forwards}
+  @keyframes rise{0%{opacity:.7;transform:translate(0,0) scale(1)}100%{opacity:0;transform:translate(25px,-120px) scale(3.5)}}
+  button{position:relative;margin-top:30px;padding:14px 28px;font-size:17px;border:0;border-radius:30px;background:#ff9a2e;color:#1a0d00}
+  p{position:relative;min-height:1.4em;padding:0 20px;opacity:.8}
+</style>
+</head>
+<body>
+<div id="glow"></div>
+<div class="scene" id="scene">
+  <div class="body"></div>
+  <div class="wick"></div>
+  <div class="flame-wrap" id="flameWrap"><div class="flame"></div></div>
+</div>
+<button id="btn">Mikrofonu aç</button>
+<p id="msg">Düyməyə bas, sonra telefona üfür.</p>
+
+<script>
+const $ = id => document.getElementById(id);
+let analyser, data, ctx;
+let power = 1, out = false, noise = 30, frames = 0, last = performance.now();
+
+$('btn').onclick = async () => {
+  if (analyser) { relight(); return; }
+  $('btn').disabled = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false }
+    });
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await ctx.resume();
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.6;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    data = new Uint8Array(analyser.frequencyBinCount);
+    $('btn').textContent = 'Yenidən yandır';
+    $('msg').textContent = 'İndi üfür 🌬️';
+  } catch (e) {
+    $('msg').textContent = 'Mikrofon açılmadı. İcazə ver və səhifəni https ilə aç.';
+  }
+  $('btn').disabled = false;
+};
+
+// Üfürmə əsasən aşağı tezliklərdə güclü səs yaradır
+function blowStrength() {
+  if (!analyser) return 0;
+  analyser.getByteFrequencyData(data);
+  const bins = Math.ceil(500 / (ctx.sampleRate / analyser.fftSize));
+  let sum = 0;
+  for (let i = 0; i < bins; i++) sum += data[i];
+  const level = sum / bins;
+
+  // İlk kadrlarda otağın səs-küyünü ölçür
+  if (frames < 40) { noise = frames ? (noise * frames + level) / (frames + 1) : level; frames++; return 0; }
+
+  const threshold = Math.min(Math.max(noise + 50, 110), 200);
+  return Math.min(Math.max((level - threshold) / 50, 0), 1);
+}
+
+function relight() {
+  power = 1; out = false;
+  $('msg').textContent = 'İndi üfür 🌬️';
+}
+
+function smoke() {
+  for (let i = 0; i < 4; i++) {
+    const s = document.createElement('div');
+    s.className = 'smoke';
+    s.style.animationDelay = i * 0.35 + 's';
+    $('scene').appendChild(s);
+    setTimeout(() => s.remove(), 4000);
+  }
+}
+
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  const blow = blowStrength();
+
+  if (!out) {
+    if (blow > 0) power -= dt * (0.25 + blow * 0.45);   // yavaşca sönür
+    else power = Math.min(1, power + dt * 0.35);        // üfürməsən, dirçəlir
+    if (power <= 0) {
+      power = 0; out = true; smoke();
+      $('msg').textContent = 'Şam söndü ✨';
+    }
+  }
+
+  const size = out ? 0 : 0.25 + power * 0.75;
+  const lean = blow * 30 + (blow ? Math.random() * 14 - 7 : 0);
+  $('flameWrap').style.transform = `rotate(${out ? 0 : lean}deg) scale(${size})`;
+  $('flameWrap').style.opacity = out ? 0 : 0.5 + power * 0.5;
+  $('glow').style.opacity = power;
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
